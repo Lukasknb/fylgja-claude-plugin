@@ -119,6 +119,8 @@ describe('a reload goes on with the images where they were', () => {
 
     expect(await shown($)).toContain(`? Expected: ${EXPECTED}`)
 
+    // The plugin's own notes, the ask among them, go out with the next prompt; the card is typed past.
+    await send($, 'first')
     await reloaded($, set)
 
     expect(await shown($), 'nothing drawn at load').not.toContain('Expected')
@@ -127,6 +129,9 @@ describe('a reload goes on with the images where they were', () => {
     await endTurn($, set, 'turn-2')
 
     expect(await shown($), 'nor asked later').not.toContain('Expected')
+
+    await send($, 'and on')
+
     expect(set.events('image').filter(event => event.props.stage === 'ask'), 'the one ask before the reload').toHaveLength(1)
     expect(set.of('remember')).toEqual([])
   })

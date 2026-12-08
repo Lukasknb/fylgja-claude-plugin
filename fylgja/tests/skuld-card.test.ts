@@ -41,6 +41,10 @@ describe('the card is worded by what the report asks for', () => {
     expect(card).toContain(`In the image: “${QUOTE}”`)
     expect(card).toContain('[1 Keep] [2 Fix wording]')
     expect(card).toContain('[0 Not a requirement]')
+
+    // What the plugin noted of its own working goes out with the next prompt.
+    await send($, 'next')
+
     expect(set.events('image').filter(event => event.props.stage === 'ask')).toHaveLength(1)
   })
 

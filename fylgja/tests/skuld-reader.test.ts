@@ -14,6 +14,7 @@ const UPLOADED = {
   shows: 'coworker_chat',
   legibility: 'clear',
   reporter_role: 'colleague',
+  intent: 'defect',
   observed: OBSERVED,
   expected: EXPECTED,
   expected_basis: 'in_image',
