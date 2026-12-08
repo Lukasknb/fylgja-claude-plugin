@@ -25,6 +25,7 @@ function question(more: Partial<Band.RequirementQuestion> = {}): Band.Requiremen
     kind: 'question',
     form: 'requirement',
     reading: `${'a'.repeat(64)}@2026-11-11T10:00:00.000Z`,
+    intent: 'defect',
     content: EXPECTED,
     basis: 'transcribed',
     observed: OBSERVED,
@@ -69,7 +70,7 @@ describe('the question’s own budget', () => {
     const band = Band.create()
     const first = question()
 
-    expect(Band.offerRequirement(band, first)).toBe(true)
+    expect(Band.offerRequirement(band, 1, first)).toBe(true)
     expect(band.requirements).toBe(1)
 
     Band.droppedRequirement(band, first)
@@ -106,7 +107,7 @@ describe('what a report is, across turns and loads', () => {
     expect(set.events('image').filter(event => event.props.stage === 'ask'), 'the second report alone').toHaveLength(1)
   })
 
-  test('a fix that lands after a reload, within the window, is still the report’s', async ($, on) => {
+  test('a fix that lands after a reload is no fix of the report: a reading from an earlier load is never asked about', async ($, on) => {
     const set = skuld(on)
 
     await $.session.start(START)
@@ -116,7 +117,8 @@ describe('what a report is, across turns and loads', () => {
     await stepIn($, on, set, 'fix', 0, FIX)
     await endTurn($, set, 'fix')
 
-    expect(await shown($)).toContain(`? Expected: ${EXPECTED}`)
+    expect(await shown($)).not.toContain('Expected')
+    expect(set.events('image').some(event => event.props.stage === 'ask')).toBe(false)
   })
 
   test('a reading picked up from the log is held to the byte guard before it is sent', async ($, on) => {

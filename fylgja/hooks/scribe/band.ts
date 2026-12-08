@@ -17,6 +17,7 @@
  */
 
 import type { Basis } from '../skuld/statement'
+import type { Request } from '../reader/reply'
 import type { Anchor, Draft, Fact, PlanProposal, Written } from './types'
 
 /**
@@ -143,6 +144,8 @@ export type RequirementQuestion = {
   form: 'requirement'
   /** The reading it is about, by its key. */
   reading: string
+  /** What the report asked for: a defect is asked about as a fix, a feature request as what was added. */
+  intent: Request
   /** The sentence that would be kept, and where its words come from. */
   content: string
   basis: Basis
@@ -424,13 +427,15 @@ export function offerChoice(band: Band, question: ReportQuestion): boolean {
 
 /**
  * Puts the question whether a report is expected behaviour in line, unless a
- * rule says no: the turn has had its one, the session its two, or two in a
- * row were typed past. One typed past once comes up once more (`isAgain`),
- * and is not counted against the session twice. Counted apart, like the
- * question about an agent's choice.
+ * rule says no: its reading has no turns left (`turnsLeft`, the question's
+ * one lifetime), the turn has had its one, the session its two, or two in a
+ * row were typed past. These caps are a rate only. One typed past once comes
+ * up once more (`isAgain`), and is not counted against the session twice.
+ * Counted apart, like the question about an agent's choice.
  */
-export function offerRequirement(band: Band, question: RequirementQuestion): boolean {
+export function offerRequirement(band: Band, turnsLeft: number, question: RequirementQuestion): boolean {
   if (
+    turnsLeft <= 0 ||
     band.requirementsThisTurn >= MAX_REQUIREMENTS_PER_TURN ||
     band.requirementsTypedPast >= MAX_REQUIREMENTS_TYPED_PAST ||
     (question.isAgain !== true && band.requirements >= MAX_REQUIREMENTS) ||
@@ -587,15 +592,18 @@ export type Settled = {
  * one offer: while offers are being let go for having been ignored, it is
  * dropped unseen and counted off.
  */
-export function settle(band: Band): Settled {
+export function settle(band: Band, isStale: (question: RequirementQuestion) => boolean = () => false): Settled {
+  const isStaleItem = (item: Item): boolean => item.kind === 'question' && item.form === 'requirement' && isStale(item)
   const settled: Settled = {
     isChanged: false,
     isKeptChanged: false,
-    dropped: band.overflow,
+    // A question about a report whose reading is no longer fresh never comes up: it is let go as one the line had no room for.
+    dropped: [...band.overflow, ...band.queue.filter(isStaleItem)],
     receipt: undefined,
   }
 
   band.overflow = []
+  band.queue = band.queue.filter(item => !isStaleItem(item))
 
   // What was written comes up as a receipt once the developer is not typing.
   if (band.held.length > 0 && !band.isTyping) {

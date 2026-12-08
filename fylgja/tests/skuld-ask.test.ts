@@ -137,6 +137,9 @@ describe('once the fix for a reported image landed', () => {
     await set.clock.settle()
     await stepIn($, on, set, 'turn-img', 0)
     await stepIn($, on, set, 'turn-img', 1)
+    // The agent starts after the image came: its edits may be the fix.
+    on('agent.spawn', () => ({ model: 'haiku', agentId: 'agent-1' }))
+    await $.agent.spawn({ prompt: 'Fix the export.', description: 'fix export' } as never)
 
     stepping(on, () => [{ name: 'Edit', input: { file_path: `${ROOT}/${FIXED}`, old_string: 'a', new_string: 'b' } }])
 

@@ -3,7 +3,7 @@ import type { Engine } from 'claude-code/testing'
 
 import * as Journal from '../hooks/scribe/journal'
 import { answer } from './fixtures'
-import { pressTwice, SESSION_ID, shown, START } from './scribe-fixtures'
+import { pressTwice, send, SESSION_ID, shown, START } from './scribe-fixtures'
 import type { Stage } from './scribe-fixtures'
 import { EXPECTED, OBSERVED, QUOTE, READING_ID, reported, endTurn, skuld } from './skuld-fixtures'
 
@@ -111,25 +111,24 @@ describe('the reading in hand is the truth; whether Fylgja has it is a flag', ()
 })
 
 describe('a reload goes on with the images where they were', () => {
-  test('the question that waited comes up again, without the words in the image, and Keep still names the reading', async ($, on) => {
+  test('the question that waited does not come back at load, nor at a later turn: the reading is context only', async ($, on) => {
     const set = skuld(on)
 
     await $.session.start(START)
     await reported($, on, set)
 
-    expect(await shown($)).toContain(QUOTE)
+    expect(await shown($)).toContain(`? Expected: ${EXPECTED}`)
 
     await reloaded($, set)
 
-    const card = await shown($)
+    expect(await shown($), 'nothing drawn at load').not.toContain('Expected')
 
-    expect(card).toContain(`? Expected: ${EXPECTED}`)
-    expect(card).toContain(`Reported: ${OBSERVED}`)
-    expect(card, 'the quote was never logged').not.toContain(QUOTE)
+    await send($, 'carry on')
+    await endTurn($, set, 'turn-2')
 
-    await pressTwice($, 'keep')
-
-    expect(set.of('remember')).toEqual([expect.objectContaining({ content: EXPECTED, report_id: READING_ID, basis: 'transcribed' })])
+    expect(await shown($), 'nor asked later').not.toContain('Expected')
+    expect(set.events('image').filter(event => event.props.stage === 'ask'), 'the one ask before the reload').toHaveLength(1)
+    expect(set.of('remember')).toEqual([])
   })
 
   test('the log holds the reader’s words, never the quote or the prompt', async ($, on) => {

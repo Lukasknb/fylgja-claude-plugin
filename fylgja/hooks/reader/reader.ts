@@ -26,7 +26,7 @@ import type { Report, Word } from '../telemetry'
 import type { Usage } from '../scribe/loop'
 import { FORK_PROMPT } from './prompt'
 import { readingOf } from './reply'
-import type { ExpectedBasis, Legibility, Read, Role, Shows } from './reply'
+import type { ExpectedBasis, Intent, Legibility, Read, Role, Shows } from './reply'
 
 /** No more fork requests are made in a session than this, retries included. */
 export const MAX_FORKS = 3
@@ -39,6 +39,9 @@ export const COLD_SHARE = 0.5
 
 /** The most images the server counts for one prompt; the fork is held to the prompt's own count. */
 export const MAX_IMAGES = 20
+
+/** No more agents' starts are held than this: the newest. */
+export const MAX_AGENTS = 50
 
 /** No more readings are held for a session than this: the newest. */
 export const MAX_READINGS = 20
@@ -89,8 +92,18 @@ export type Reading = {
   /** The files the session had changed when it entered, by `stateKey`, and those git said were changed in the tree. */
   before: string[]
   dirty: string[] | undefined
-  /** The files the session changed since, as tool lines write them. */
+  /** The files the session changed since, as tool lines write them: only in steps of the main conversation begun after it was armed. */
   since: string[]
+  /**
+   * Whether its uploads carry its intent. Fylgja holds a reading's intent as
+   * first saved, as it holds its text: one first saved without any (by a
+   * load before intents were read) is sent without one for good.
+   */
+  sendsIntent: boolean
+  /** How many steps of the main conversation had begun when it was armed: a step begun before is no fix of it. */
+  stepsFrom: number
+  /** The final answer of the turn its fix landed at: what a statement may rest on. Held in the running plugin only. */
+  answer: string
   /** How many of the developer's prompts had been held when it entered: those after are what a statement may rest on. */
   spokenFrom: number
   asking: Asking
@@ -102,7 +115,12 @@ export type Reading = {
    * reading is forked for only at a step boundary of its own turn.
    */
   isWeak: boolean
-  /** How many more turns' ends a fix may still land at; none after the next image prompt. */
+  /**
+   * How many more turns' ends a fix may still land at, and the one lifetime
+   * of the question about it: nothing is asked, asked again or put back in
+   * line once it is spent. None after the next image prompt, and none for a
+   * reading picked up from the log.
+   */
   turnsLeft: number
   /**
    * Whether the words in the image are in hand: read in this load. A reading
@@ -114,6 +132,16 @@ export type Reading = {
 
 /** A fix is looked for at the end of the report's own turn and of this many after it, or until the next image prompt. */
 export const FIX_TURNS = 5
+
+/** Nothing is asked about a reading longer than this after its prompt entered, whatever turns it has left. */
+export const ASK_MS = 4 * 60 * 60 * 1000
+
+/** Whether a question about `reading` may still be put at `now`: turns left, and its prompt no older than `ASK_MS`. */
+export function isFresh(reading: Reading, now: number): boolean {
+  const at = Date.parse(reading.promptedAt)
+
+  return reading.turnsLeft > 0 && Number.isFinite(at) && now - at <= ASK_MS
+}
 
 /** The readings of a session and what keeps the forks within bounds. */
 export type Images = {
@@ -127,6 +155,12 @@ export type Images = {
   respondedAt: number | undefined
   /** Counts the prompts that entered the main conversation. */
   prompts: number
+  /** Counts the steps of the main conversation that began. */
+  steps: number
+  /** How many steps of the main conversation had begun when each agent started, by its id: an agent started before a reading was armed fixes nothing of it. */
+  agentsFrom: Map<string, number>
+  /** The host's clock as last read at a step or a turn's end: what a card in line is held against when it would come up. */
+  clock: number
   /** The main conversation's last final answer: what a statement may rest on. Held in the running plugin only. */
   lastAnswer: string
   /** The prompts of the session that carried images, normalised: one whose words were seen before proves nothing. Held in the running plugin only. */
@@ -134,7 +168,7 @@ export type Images = {
 }
 
 export function create(): Images {
-  return { readings: [], forks: 0, isForking: false, isCold: false, respondedAt: undefined, prompts: 0, lastAnswer: '', texts: new Set() }
+  return { readings: [], forks: 0, isForking: false, isCold: false, respondedAt: undefined, prompts: 0, steps: 0, agentsFrom: new Map(), clock: 0, lastAnswer: '', texts: new Set() }
 }
 
 /** What the fork came back with, as the host hands it over. */
@@ -180,6 +214,9 @@ export function arm(images: Images, input: { text: string; imageCount: number; t
     before: input.before,
     dirty: undefined,
     since: [],
+    sendsIntent: true,
+    stepsFrom: images.steps,
+    answer: '',
     spokenFrom: input.spokenFrom,
     asking: 'not_yet',
     statement: undefined,
@@ -363,6 +400,7 @@ export type Upload = {
   shows: Shows
   legibility: Legibility
   reporter_role: Role
+  intent?: Intent
   observed: string
   expected?: string
   expected_basis?: ExpectedBasis
@@ -386,6 +424,7 @@ export function uploadOf(reading: Reading): Upload | undefined {
     shows: read.shows,
     legibility: read.legibility,
     reporter_role: read.reporterRole,
+    ...(reading.sendsIntent ? { intent: read.intent } : {}),
     observed: read.observed,
     ...(read.expected === null || read.expectedBasis === null ? {} : { expected: read.expected, expected_basis: read.expectedBasis }),
     work_state: reading.workState,

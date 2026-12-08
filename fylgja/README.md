@@ -849,16 +849,24 @@ change made another way.
   session, retries included, and none after one found the prompt cache
   cold. Its answer is kept only when it saw as many images as you pasted
   and copied back the prompt it was meant to read; otherwise it is tried
-  once more at the turn's end and given up. Once the fix for what the
-  image reported has landed in product code (not a test) that the
-  session had not been changing before, the band asks whether to keep
-  the expected behaviour: `1 Keep` (pressed twice) records it as a
-  decision on the fix's files, `2 Fix wording` keeps your own sentence,
-  `0 Not a requirement` (pressed twice) says so and records nothing. One
-  such question a turn, two a session, none after two in a row were typed
-  past; one typed past comes up once more after a later turn. It takes
-  nothing from Scribe's own four questions. Off: nothing is forked and
-  nothing is asked.
+  once more at the turn's end and given up. The reader also says what
+  the image asks for: a defect, a feature request, a list of chores (to-dos,
+  review requests, status questions) or anything else. Only for a defect or
+  a feature request, once a change has landed in product code (not a test)
+  that the session had not been changing before, and that a step begun
+  after the image made, does the band ask: "did this change fix the reported
+  problem?" with what was expected and reported, or "did this change add the
+  requested behaviour?" with what was requested. `1 Keep` (pressed twice)
+  records the sentence as a decision on the change's files, `2 Fix wording`
+  keeps your own sentence, `0 Not a requirement` (pressed twice) says so and
+  records nothing. It is asked only while the image is fresh: within the
+  image's own turn and the five after it (until the next image), and never
+  more than four hours after it was pasted. Whatever puts the question back,
+  typed past or let go unseen, comes to an end with those turns, and a
+  resumed conversation never brings it back. One such question a turn, two a
+  session, none after two in a row were typed past; one typed past comes up
+  once more after a later turn. It takes nothing from Scribe's own four
+  questions. Off: nothing is forked and nothing is asked.
 
 ### What an agent hands back
 
@@ -1302,7 +1310,7 @@ the start of its refusal and never the words after it: `alternatives_too_many`,
 `edit_conflict`, `guardrail_refused`, `image_bytes`, `invalid_arguments`, `kind_retired`,
 `leans_on_conversation`, `no_trigger`, `not_a_decision`, `not_found`, `not_imperative`,
 `not_one_sentence`, `pass_unavailable`, `paths_too_many`, `project_state_error`, `rate_limited`,
-`read_bound_exceeded`, `reading_kept`, `reading_not_requirement`, `reason_contradiction`, `reason_missing`, `recalled_gone`, `repo_mismatch`,
+`read_bound_exceeded`, `reading_kept`, `reading_not_a_request`, `reading_not_requirement`, `reason_contradiction`, `reason_missing`, `recalled_gone`, `repo_mismatch`,
 `search_index_unavailable`, `server_validation`, `status_not_memory`,
 `structure_conflict`, `suggestion_state_error`, `supersedes_removed`,
 `too_long`, `validation_error`;
@@ -1367,7 +1375,8 @@ desktop app. Elsewhere nothing is drawn, and Scribe does not run.
 - **A pasted image, as a reading** (with `Pasted images` on). What goes
   to Fylgja is the reader's own English description of what the image
   shows, an expected behaviour in one sentence where the image or your
-  words beside it stated one, what kind of image it was, who reported it
+  words beside it stated one, what the image asks for (a defect, a feature
+  request, a list of chores or anything else), what kind of image it was, who reported it
   by role (never a name), how legible it was, how many images, whether
   the code fixed was brought in or work in progress, a hash of your
   prompt's text (never the text) and when it was sent. It is stored for

@@ -380,14 +380,18 @@ function question(band: Band, item: Item & { kind: 'question' }): View {
   }
 
   if (item.form === 'requirement') {
-    // What a pasted report showed, now that its fix landed: kept only on the developer's word, twice.
+    const isDefect = item.intent === 'defect'
+
+    // What a pasted report showed, now that a change landed: whether the change is what the report asked for is the
+    // developer's to say, and the sentence is kept only on their word, twice. A defect is asked about as a fix, with
+    // what was reported; a feature request as what was added, the request being the sentence itself.
     return {
       register: 'asks',
-      head: 'keep this as expected behaviour?',
+      head: isDefect ? 'did this change fix the reported problem?' : 'did this change add the requested behaviour?',
       note: NOTES.requirement,
       rows: [
-        { parts: [mark('?'), { text: 'Expected: ', tone: 'strong' }, { text: drawn(item.content, MAX_CONTENT) }] },
-        { parts: [{ text: 'Reported: ', tone: 'dim' }, { text: drawn(item.observed, MAX_CONTENT) }] },
+        { parts: [mark('?'), { text: isDefect ? 'Expected: ' : 'Requested: ', tone: 'strong' }, { text: drawn(item.content, MAX_CONTENT) }] },
+        ...(isDefect ? [{ parts: [{ text: 'Reported: ', tone: 'dim' } as const, { text: drawn(item.observed, MAX_CONTENT) }] }] : []),
         ...(item.quote === undefined ? [] : [{ parts: [{ text: 'In the image: ', tone: 'dim' } as const, { text: `“${drawn(item.quote, MAX_CONTENT)}”` }] }]),
         ...(item.basis === 'concluded'
           ? [{ parts: [{ text: 'Worded from Claude’s answer: nothing in the image or in your words says it.', tone: 'dim' } as const] }]

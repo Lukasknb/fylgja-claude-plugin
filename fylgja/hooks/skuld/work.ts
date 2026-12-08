@@ -34,10 +34,23 @@ export function isProduct(path: string): boolean {
   return isCode(path) && !isTestPath(path)
 }
 
-/** The files a step changed join what changed since each reading still being followed entered. */
-export function changed(readings: readonly Reading[], files: readonly string[]): void {
+/**
+ * The files a step changed join what changed since each reading still being
+ * followed was armed. A step that began before the reading was armed (one
+ * still out when the prompt came) made its edits before the report: no fix
+ * of it.
+ *
+ * @param begun how many steps of the main conversation had begun when this one did
+ */
+export function changed(readings: readonly Reading[], files: readonly string[], begun: number): void {
   for (const reading of readings) {
-    if (reading.status === 'given_up' || reading.verdict !== undefined || reading.workState !== 'unknown' || reading.turnsLeft <= 0) {
+    if (
+      reading.status === 'given_up' ||
+      reading.verdict !== undefined ||
+      reading.workState !== 'unknown' ||
+      reading.turnsLeft <= 0 ||
+      begun <= reading.stepsFrom
+    ) {
       continue
     }
 

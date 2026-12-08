@@ -22,7 +22,8 @@ Return a JSON object with exactly these keys:
 - "legibility": how well you can read them: "clear", "partly" or "poor".
 - "reporter_role": who reported what the images show, by role only: "colleague", "customer_via_colleague" (a colleague passing on what a customer said), "developer" (the developer's own), or "unknown".
 - "quote": the words in the images that state the problem or what is wanted, copied verbatim in their original language, at most 400 characters; "" if there are none.
-- "observed": in English, one or two sentences: what the images report or show going wrong, in your own words.
+- "intent": what the report asks of the product, one of "defect" (the product's current behaviour is reported as wrong), "feature_request" (it asks for behaviour the product does not have yet), "task_list" (chores, to-dos, review requests or status questions for the developer, such as "please review my PRs"), "other" (anything else).
+- "observed": in English, one or two sentences: what the images report or show going wrong, in your own words. Describe only the one item the "expected" sentence is drawn from (when it is null, the one problem or request the report is about), never the rest of the message, its other items or its chores.
 - "expected": in English, one sentence of at most 220 characters stating the expected behaviour of the product: a condition and an observable outcome ("When a user saves a draft offline, the draft is kept and synced once the connection returns."). Take it only from words in the images or from the developer's own words in that message; never infer or complete it, and use no status words ("fixed", "now", "should be changed"). null if neither states one.
 - "expected_basis": "in_image" when "expected" comes from words in the images, "by_developer" when it comes from the developer's own words; null when "expected" is null.
 

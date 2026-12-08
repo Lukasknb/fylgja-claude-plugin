@@ -59,8 +59,8 @@
 
 import { isRecord } from '../payload'
 import type { Asking as ReadingAsking, Reading, WorkState } from '../reader/reader'
-import { BASES, LEGIBILITY, MAX_EXPECTED, MAX_OBSERVED, ROLES, SHOWS } from '../reader/reply'
-import type { ExpectedBasis, Legibility, Role, Shows } from '../reader/reply'
+import { BASES, INTENTS, LEGIBILITY, MAX_EXPECTED, MAX_OBSERVED, ROLES, SHOWS } from '../reader/reply'
+import type { ExpectedBasis, Intent, Legibility, Role, Shows } from '../reader/reply'
 import type { Basis } from '../skuld/statement'
 import { MAX_PATHS } from '../skuld/work'
 import { SCHEMA } from '../telemetry-schema'
@@ -209,6 +209,8 @@ export type LoggedReading = {
   shows: Shows
   legibility: Legibility
   reporterRole: Role
+  /** What the report asked for, as first saved; null in a log written before it was kept: sent without one, and never asked about. */
+  intent: Intent | null
   observed: string
   expected: string | null
   expectedBasis: ExpectedBasis | null
@@ -662,14 +664,16 @@ function questionOf(value: unknown): Question | undefined {
     const basis = typeof value.basis === 'string' && BASIS.includes(value.basis) ? (value.basis as Basis) : undefined
     const observed = text(value.observed, MAX_OBSERVED)
     const repo = text(value.repo, 400)
+    const intent = wordIn(['defect', 'feature_request'] as const, value.intent)
 
-    // The words in the image are never logged: the card comes up again without them.
-    return reading === undefined || content === undefined || basis === undefined || observed === undefined || repo === undefined
+    // The words in the image are never logged. A load does not put the card up again (`restoreBand`): it is read only to be let go.
+    return reading === undefined || content === undefined || basis === undefined || observed === undefined || repo === undefined || intent === undefined
       ? undefined
       : {
           kind: 'question',
           form: 'requirement',
           reading,
+          intent,
           content,
           basis,
           observed,
@@ -711,6 +715,7 @@ function readingOf(value: unknown): LoggedReading | undefined {
   const shows = wordIn(SHOWS, value.shows)
   const legibility = wordIn(LEGIBILITY, value.legibility)
   const reporterRole = wordIn(ROLES, value.reporterRole)
+  const intent = wordIn(INTENTS, value.intent) ?? null
   const observed = text(value.observed, MAX_OBSERVED)
   const expected = value.expected === null ? null : text(value.expected, MAX_EXPECTED)
   const expectedBasis = value.expectedBasis === null ? null : wordIn(BASES, value.expectedBasis)
@@ -747,6 +752,7 @@ function readingOf(value: unknown): LoggedReading | undefined {
     shows,
     legibility,
     reporterRole,
+    intent,
     observed,
     expected,
     expectedBasis,
@@ -786,6 +792,7 @@ export function loggedReadingOf(reading: Reading, isSynced: boolean): LoggedRead
         shows: read.shows,
         legibility: read.legibility,
         reporterRole: read.reporterRole,
+        intent: reading.sendsIntent ? read.intent : null,
         observed: read.observed,
         expected: read.expected,
         expectedBasis: read.expectedBasis,

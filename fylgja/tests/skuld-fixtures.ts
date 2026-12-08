@@ -30,6 +30,7 @@ export function readingReply(more: Record<string, unknown> = {}): string {
     shows: 'coworker_chat',
     legibility: 'clear',
     reporter_role: 'colleague',
+    intent: 'defect',
     quote: QUOTE,
     observed: OBSERVED,
     expected: EXPECTED,

@@ -67,6 +67,7 @@ import type { View } from './view'
 import * as Reader from '../reader/reader'
 import type { Forked, Images, Reading as ImageReading } from '../reader/reader'
 import { holdsBytes } from '../reader/bytes'
+import { isRequest } from '../reader/reply'
 import { normalised, promptHash } from '../reader/key'
 import { concludedFrom, statedIn } from '../skuld/statement'
 import type { Statement } from '../skuld/statement'
@@ -1568,12 +1569,8 @@ function restore(host: ScribeHost, scribe: Scribe, folded: Journal.Folded, rows:
 function restoreBand(scribe: Scribe, asking: Journal.Asking): void {
   const { band } = scribe
   const ids = new Set(scribe.written.map(one => one.id))
-  // A question about why a record was decided goes with the record, and one about a report with its reading, while it is unsettled.
-  const waiting = asking.pending.filter(
-    item =>
-      (item.form !== 'reason' || ids.has(item.id)) &&
-      (item.form !== 'requirement' || scribe.images.readings.some(one => one.key === item.reading && one.verdict === undefined)),
-  )
+  // A question about why a record was decided goes with the record. One about a report never comes back: its reading is from an earlier load.
+  const waiting = asking.pending.filter(item => (item.form !== 'reason' || ids.has(item.id)) && item.form !== 'requirement')
 
   band.told = new Set([...asking.told, ...band.told])
   band.rejected = new Set([...asking.rejected, ...band.rejected])
@@ -2156,6 +2153,7 @@ const LINES: Readonly<Record<string, string>> = {
   edit_conflict: 'Not saved yet: the record was changed by someone else just now. It is tried once more after the next turn.',
   search_index_unavailable: 'Not saved yet: Fylgja could not reach its search index. It is tried once more after the next turn.',
   not_found: 'Not saved: the record is gone, or is not yours to change.',
+  reading_not_a_request: 'Not saved: Fylgja holds this report as no bug and no feature request.',
 }
 
 /**
@@ -2822,7 +2820,12 @@ function withdraw(host: ScribeHost, scribe: Scribe, id: string): void {
 /** Brings up what may now be shown, and sees to what was let go unseen. */
 function settle(host: ScribeHost, scribe: Scribe): void {
   const { band } = scribe
-  const settled = Band.settle(band)
+  // A question about a report comes up only while its reading is fresh: one that went stale in line is let go.
+  const settled = Band.settle(band, item => {
+    const reading = readingAt(scribe, item.reading)
+
+    return reading === undefined || reading.verdict !== undefined || !Reader.isFresh(reading, scribe.images.clock)
+  })
 
   shownNow(host, scribe)
 
@@ -2939,8 +2942,15 @@ async function written(
 
     if (settled !== undefined && draft.report !== undefined) {
       settledReading(scribe, draft.report.key, settled)
+    } else if (sent.code === NOT_A_REQUEST) {
+      // Said as on a keep pressed now: once, and nothing more is asked or tried.
+      host.toast(refusalLine(sent.refusal ?? ''))
+
+      if (reading !== undefined) {
+        closedReading(reading)
+      }
     } else if (sent.written === undefined && !sent.isTaken && reading?.verdict === undefined && reading !== undefined) {
-      reading.asking = 'again'
+      askLater(reading, 'again')
     }
 
     return sent.written
@@ -3827,6 +3837,22 @@ export function spawned(scribe: Scribe, toolUseId: string, prompt: string, agent
 
   for (const old of [...scribe.agents.keys()].slice(0, -MAX_AGENTS)) {
     scribe.agents.delete(old)
+  }
+}
+
+/**
+ * An agent started, whoever started it: how many steps of the main
+ * conversation had begun is noted, so its edits are a fix only of a report
+ * that came before it started.
+ */
+export function agentStarted(scribe: Scribe, agentId: string): void {
+  const { agentsFrom } = scribe.images
+
+  agentsFrom.delete(agentId)
+  agentsFrom.set(agentId, scribe.images.steps)
+
+  for (const old of [...agentsFrom.keys()].slice(0, -Reader.MAX_AGENTS)) {
+    agentsFrom.delete(old)
   }
 }
 
@@ -5174,6 +5200,7 @@ export async function agentStepped(
   host: ScribeHost,
   scribe: Scribe,
   uses: readonly { name: string; input: unknown }[],
+  agentId?: string,
 ): Promise<void> {
   if (scribe.identity === null) {
     return
@@ -5189,8 +5216,12 @@ export async function agentStepped(
   // Bounded as in the main conversation's step; past the bound the files count as in no repository.
   const places = (await placed(host, scribe, who, files)) ?? []
 
-  // A fix an agent makes lands as one Claude makes does.
-  changedSince(scribe.images.readings, files)
+  // A fix an agent makes lands as one Claude makes does, when the agent started after the report came.
+  const begun = agentId === undefined ? undefined : scribe.images.agentsFrom.get(agentId)
+
+  if (begun !== undefined) {
+    changedSince(scribe.images.readings, files, begun)
+  }
 
   noteEdits(scribe, who, files, places)
   // The files an agent changes are the session's work as much as Claude's
@@ -5437,7 +5468,7 @@ export async function completed(host: ScribeHost, scribe: Scribe, end?: { turnId
     scribe.band.choicesThisTurn = 0
 
     if (isAsking && epoch === scribe.epoch) {
-      imagesAsked(host, scribe)
+      await imagesAsked(host, scribe).catch(() => undefined)
     }
   }
 }
@@ -6953,6 +6984,16 @@ export function submitted(host: ScribeHost, scribe: Scribe, reading: ImageReadin
   const { images } = scribe
   const serial = entered === undefined || isCommand ? images.prompts : Reader.prompted(images)
 
+  // A turn begins: every earlier report's window moves on by one. One whose last turn ended is no longer fixed or asked
+  // about, and a card about it still in line never comes up.
+  if (entered !== undefined && !isCommand) {
+    for (const one of images.readings) {
+      if (one !== reading) {
+        one.turnsLeft = Math.max(0, one.turnsLeft - 1)
+      }
+    }
+  }
+
   if (reading === undefined) {
     return
   }
@@ -7036,7 +7077,7 @@ async function readAt(host: ScribeHost, scribe: Scribe, reading: ImageReading, m
     return undefined
   }
 
-  const done = Reader.fork(host, images, reading, moment).then(() => {
+  const done = Reader.fork(host, images, reading, moment).then(async () => {
     // The conversation started over meanwhile: what was read is not this one's.
     if (epoch !== scribe.epoch) {
       return
@@ -7047,7 +7088,7 @@ async function readAt(host: ScribeHost, scribe: Scribe, reading: ImageReading, m
     // Read after its turn ended: what landed in that turn is worked out now, and the upload waits for the next turn's end.
     if (reading.isOver && reading.status === 'read') {
       landed(scribe, reading)
-      askAbout(host, scribe, reading)
+      askAbout(host, scribe, reading, await host.now())
     }
   })
 
@@ -7062,6 +7103,9 @@ async function readAt(host: ScribeHost, scribe: Scribe, reading: ImageReading, m
  * step: the fork starts now, from this hook, and is waited for by nobody.
  */
 export async function boundary(host: ScribeHost, scribe: Scribe, turnId: string): Promise<void> {
+  // Counted before anything else: a step that began before a reading was armed is no fix of it.
+  scribe.images.steps += 1
+
   const reading = Reader.armedFor(scribe.images, turnId)
 
   if (reading === undefined || reading.turnId === undefined || !reading.hasStepped) {
@@ -7078,7 +7122,8 @@ async function imageStepped(host: ScribeHost, scribe: Scribe, who: Identity, ste
   const { images } = scribe
 
   images.respondedAt = await host.now()
-  changedSince(images.readings, changesOf(uses, who.root).files)
+  images.clock = images.respondedAt
+  changedSince(images.readings, changesOf(uses, who.root).files, images.steps)
 
   const reading = Reader.armedFor(images, step.turnId)
 
@@ -7117,6 +7162,8 @@ function landed(scribe: Scribe, reading: ImageReading): void {
 
   if (places.length > 0) {
     reading.workState = workStateOf(reading, places, who.root, scribe.places)
+    // The turn the fix landed at: its answer is what a sentence may rest on, whenever the question is put.
+    reading.answer = scribe.images.lastAnswer
   }
 }
 
@@ -7138,16 +7185,21 @@ function fixOf(scribe: Scribe, reading: ImageReading): { repo: string; anchors: 
  * Puts the question whether what `reading` reported is expected behaviour
  * to keep, once its fix landed in code the report brought in: with its own
  * expectation, or with a sentence worked out at the fix's turn, waited for by
- * nobody. Never while the plugin is invisible, never for work in progress,
- * never without a sentence, and never past the band's own share. A sentence
- * that could not be worked out (the call failed) is tried again at a later
- * turn's end; one the session holds nothing for is not.
+ * nobody. Only for a report of a defect or a request of a feature, never for
+ * a list of chores; only while the reading is fresh (`Reader.isFresh`: turns
+ * left, and no older than `ASK_MS` at `now`). Never while the plugin is
+ * invisible, never for work in progress, never without a sentence, and never
+ * past the band's own share. A sentence that could not be worked out (the
+ * call failed) is tried again at a later turn's end; one the session holds
+ * nothing for is not.
  */
-function askAbout(host: ScribeHost, scribe: Scribe, reading: ImageReading): void {
+function askAbout(host: ScribeHost, scribe: Scribe, reading: ImageReading, now: number): void {
   const { read } = reading
 
   if (
     read === undefined ||
+    !isRequest(read.intent) ||
+    !Reader.isFresh(reading, now) ||
     reading.status !== 'read' ||
     reading.workState !== 'brought_in' ||
     reading.verdict !== undefined ||
@@ -7160,18 +7212,21 @@ function askAbout(host: ScribeHost, scribe: Scribe, reading: ImageReading): void
     return
   }
 
+  const { intent } = read
+
   const offer = (statement: Statement): void => {
     const fix = fixOf(scribe, reading)
 
-    if (fix === undefined || reading.verdict !== undefined || isInvisible(scribe) || !readsImages(scribe)) {
+    if (fix === undefined || reading.verdict !== undefined || isInvisible(scribe) || !readsImages(scribe) || !isRequest(intent)) {
       return
     }
 
     const isAgain = reading.asking === 'again'
-    const isOffered = Band.offerRequirement(scribe.band, {
+    const isOffered = Band.offerRequirement(scribe.band, reading.turnsLeft, {
       kind: 'question',
       form: 'requirement',
       reading: reading.key,
+      intent,
       content: statement.text,
       basis: statement.basis,
       observed: read.observed,
@@ -7216,7 +7271,8 @@ function askAbout(host: ScribeHost, scribe: Scribe, reading: ImageReading): void
 
   const { epoch } = scribe
   const prompts = scribe.spoken.slice(Math.max(0, reading.spokenFrom - scribe.unspoken))
-  const answer = scribe.images.lastAnswer
+  // The answer of the turn the fix landed at, not of whichever turn this is put at.
+  const { answer } = reading
 
   void statementOf(host, { model: scribe.model, observed: read.observed, prompts, answer })
     .then(proposed => {
@@ -7228,7 +7284,8 @@ function askAbout(host: ScribeHost, scribe: Scribe, reading: ImageReading): void
       reading.statement = concludedFrom(proposed, prompts, answer, read.quote) ?? null
       logged(host, scribe)
 
-      if (reading.statement !== null) {
+      // Worked out late: offered only while the reading is fresh still.
+      if (reading.statement !== null && Reader.isFresh(reading, now)) {
         offer(reading.statement)
       }
     })
@@ -7321,6 +7378,7 @@ async function imagesEnded(host: ScribeHost, scribe: Scribe, who: Identity | nul
   const { images } = scribe
 
   images.respondedAt = await host.now()
+  images.clock = images.respondedAt
   scribe.band.requirementsThisTurn = 0
 
   if (end !== undefined) {
@@ -7356,18 +7414,23 @@ async function imagesEnded(host: ScribeHost, scribe: Scribe, who: Identity | nul
     return
   }
 
+  // The windows move on as the next prompt enters (`submitted`): what landed at a window's last turn is still asked about.
   for (const one of images.readings) {
     landed(scribe, one)
-    one.turnsLeft = Math.max(0, one.turnsLeft - 1)
   }
 
   await sendAhead(host, scribe)
 }
 
 /** What may be asked about the session's images is put in line, after whatever Scribe's own look of the turn asked. */
-function imagesAsked(host: ScribeHost, scribe: Scribe): void {
-  for (const one of scribe.images.readings) {
-    askAbout(host, scribe, one)
+async function imagesAsked(host: ScribeHost, scribe: Scribe): Promise<void> {
+  const { images } = scribe
+  const now = await host.now()
+
+  images.clock = now
+
+  for (const one of images.readings) {
+    askAbout(host, scribe, one, now)
   }
 }
 
@@ -7388,19 +7451,31 @@ function readingAt(scribe: Scribe, key: string): ImageReading | undefined {
   return scribe.images.readings.find(one => one.key === key)
 }
 
-/** A requirement question was sent past untouched: it comes up once more at a later turn's end, and then is let go. */
+/**
+ * A question about `reading` is to be put again at a later turn's end, as
+ * `asking` says, while the reading has turns left; spent, it is let go. The
+ * reading's turns are the one lifetime of the question: whatever puts it back
+ * comes to an end with them.
+ */
+function askLater(reading: ImageReading, asking: 'not_yet' | 'again' | 'done'): void {
+  reading.asking = reading.turnsLeft > 0 ? asking : 'done'
+}
+
+/** A requirement question was sent past untouched: it comes up once more at a later turn's end while the reading has turns left, and then is let go. */
 function typedPastRequirement(scribe: Scribe, item: Band.RequirementQuestion): void {
   const reading = readingAt(scribe, item.reading)
 
   if (reading !== undefined && reading.verdict === undefined) {
-    reading.asking = item.isAgain === true ? 'done' : 'again'
+    askLater(reading, item.isAgain === true ? 'done' : 'again')
   }
 }
 
 /**
  * A requirement question was let go unseen (the line was full, or offers were
- * being held back): it was never put to the developer, so it is asked again
- * later and does not count against the session's share.
+ * being held back): it was never put to the developer, so it does not count
+ * against the session's share. It may be put again at a later turn's end,
+ * and that costs the reading one of its turns: a question let go unseen over
+ * and over comes to an end with them.
  */
 function requirementDropped(scribe: Scribe, item: Band.RequirementQuestion): void {
   const reading = readingAt(scribe, item.reading)
@@ -7408,7 +7483,8 @@ function requirementDropped(scribe: Scribe, item: Band.RequirementQuestion): voi
   Band.droppedRequirement(scribe.band, item)
 
   if (reading !== undefined && reading.verdict === undefined && reading.asking === 'asked') {
-    reading.asking = item.isAgain === true ? 'again' : 'not_yet'
+    reading.turnsLeft = Math.max(0, reading.turnsLeft - 1)
+    askLater(reading, item.isAgain === true ? 'again' : 'not_yet')
   }
 }
 
@@ -7464,6 +7540,17 @@ function keepCame(host: ScribeHost, scribe: Scribe, item: Band.RequirementQuesti
     return undefined
   }
 
+  // Not a request of the product, as the server reads the report: said once, and nothing more is asked or tried.
+  if (sent.code === NOT_A_REQUEST) {
+    host.toast(refusalLine(sent.refusal ?? ''))
+
+    if (reading !== undefined) {
+      closedReading(reading)
+    }
+
+    return undefined
+  }
+
   if (sent.code !== undefined && (SENTENCE_REFUSED.has(sent.code) || teaches(sent.code, sent.refusal) !== undefined)) {
     host.toast(refusalLine(sent.refusal ?? ''))
 
@@ -7484,9 +7571,9 @@ function keepCame(host: ScribeHost, scribe: Scribe, item: Band.RequirementQuesti
     return undefined
   }
 
-  // Refused by a rule that is not about the sentence: the reading stays unsettled, to be asked again later.
+  // Refused by a rule that is not about the sentence: the reading stays unsettled, to be asked again later while it has turns left.
   if (reading !== undefined && reading.verdict === undefined) {
-    reading.asking = 'again'
+    askLater(reading, 'again')
   }
 
   return undefined
@@ -7596,6 +7683,18 @@ function settledReading(scribe: Scribe, key: string, verdict: 'keep' | 'not_requ
   }
 }
 
+/** The refusal of a keep for a reading the server holds as no request of the product (a list of chores, or anything else). */
+const NOT_A_REQUEST = 'reading_not_a_request'
+
+/**
+ * A reading the server will not keep a requirement of: nothing more is asked
+ * about it in the session. It keeps no verdict: the developer gave none.
+ */
+function closedReading(reading: ImageReading): void {
+  reading.asking = 'done'
+  reading.turnsLeft = 0
+}
+
 /**
  * The verdict a refusal says a reading has for good, read from its code
  * alone and never from the words after it: `reading_kept`,
@@ -7630,6 +7729,7 @@ function restoreImages(scribe: Scribe, log: Journal.ImagesLog): void {
         shows: one.shows,
         legibility: one.legibility,
         reporterRole: one.reporterRole,
+        intent: one.intent ?? 'other',
         observed: one.observed,
         expected: one.expected,
         expectedBasis: one.expectedBasis,
@@ -7641,12 +7741,17 @@ function restoreImages(scribe: Scribe, log: Journal.ImagesLog): void {
       before: one.before,
       dirty: one.dirty ?? undefined,
       since: one.since,
+      // The intent it was first saved with is the one it is sent with, or none when it was saved without one.
+      sendsIntent: one.intent !== null,
+      stepsFrom: 0,
+      answer: '',
       spokenFrom: one.spokenFrom,
       asking: one.asking,
       // A sentence not worked out yet is worked out again.
       statement: one.statement ?? (one.asking === 'not_yet' || one.asking === 'again' ? undefined : null),
       isWeak: false,
-      turnsLeft: one.turnsLeft,
+      // Its prompt entered in an earlier load: too late to look for its fix or to ask about it. It is context, as every reading is.
+      turnsLeft: 0,
       hasQuote: false,
     }
 

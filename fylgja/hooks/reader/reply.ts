@@ -16,11 +16,21 @@ export const SHOWS = ['coworker_chat', 'app_ui', 'issue_tracker', 'log_or_termin
 export const LEGIBILITY = ['clear', 'partly', 'poor'] as const
 export const ROLES = ['colleague', 'customer_via_colleague', 'developer', 'unknown'] as const
 export const BASES = ['in_image', 'by_developer'] as const
+export const INTENTS = ['defect', 'feature_request', 'task_list', 'other'] as const
 
 export type Shows = (typeof SHOWS)[number]
 export type Legibility = (typeof LEGIBILITY)[number]
 export type Role = (typeof ROLES)[number]
 export type ExpectedBasis = (typeof BASES)[number]
+/** What the report asks of the product: a defect, behaviour that does not exist yet, chores for the developer, or anything else. */
+export type Intent = (typeof INTENTS)[number]
+/** The intents a question about a report is put for: only a request of the product. */
+export type Request = Extract<Intent, 'defect' | 'feature_request'>
+
+/** Whether a reading's intent is a request of the product, the only kind a requirement is asked about for. */
+export function isRequest(intent: Intent): intent is Request {
+  return intent === 'defect' || intent === 'feature_request'
+}
 
 /** The longest description the server takes. */
 export const MAX_OBSERVED = 1200
@@ -36,6 +46,8 @@ export type Read = {
   shows: Shows
   legibility: Legibility
   reporterRole: Role
+  /** What the report asks for; a reply that names none, or an unknown one, is `other`, and nothing is asked about it. */
+  intent: Intent
   observed: string
   expected: string | null
   expectedBasis: ExpectedBasis | null
@@ -164,6 +176,7 @@ export function readingOf(text: string, entered: string, images: number): { read
       shows: wordOf(SHOWS, fields.shows, 'other'),
       legibility: wordOf(LEGIBILITY, fields.legibility, 'partly'),
       reporterRole: wordOf(ROLES, fields.reporter_role, 'unknown'),
+      intent: wordOf(INTENTS, fields.intent, 'other'),
       observed,
       expected: isStated && !isCopied ? said : null,
       expectedBasis: isStated && !isCopied ? basis : null,

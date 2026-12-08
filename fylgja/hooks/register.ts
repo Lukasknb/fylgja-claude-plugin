@@ -1336,7 +1336,7 @@ export function register(on: On, options: PluginOptions = {}): void {
           await Scribe.stepped(scribeHostOf($, session, report, live), scribe, e.index, stepped.toolUses, { turnId: e.turnId, answer: stepped.answer })
         } else {
           // An agent's step: the paths of the files it changes, and whether it commits. Nothing else of it.
-          await Scribe.agentStepped(scribeHostOf($, session, report, live), scribe, stepped.toolUses)
+          await Scribe.agentStepped(scribeHostOf($, session, report, live), scribe, stepped.toolUses, e.agentId)
         }
       } catch (error) {
         // The turn goes on.
@@ -1355,6 +1355,11 @@ export function register(on: On, options: PluginOptions = {}): void {
   // was asked, its brief untouched.
   on('agent.spawn', async ($, e, next) => {
     const done = await next(e)
+
+    // Any agent's start is noted: its edits are a fix only of an image pasted before it started.
+    if (done.agentId !== undefined && e.resume === undefined) {
+      Scribe.agentStarted(scribe, done.agentId)
+    }
 
     if (e.parentAgentId === undefined && e.workflow === undefined && e.resume === undefined && done.agentId !== undefined) {
       Scribe.spawned(scribe, e.tool_use_id, e.prompt, done.agentId)
